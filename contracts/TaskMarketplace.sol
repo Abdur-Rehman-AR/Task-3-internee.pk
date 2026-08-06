@@ -1,56 +1,99 @@
 // SPDX-License-Identifier: MIT
 pragma solidity ^0.8.20;
 
+/**
+ * @title TaskMarketplace
+ * @dev Escrow-backed decentralized task marketplace for interns and employers.
+ */
 contract TaskMarketplace {
-    address public owner;
+    enum TaskStatus { Open, Assigned, Completed }
+
+    struct Bid {
+        address payable bidder;
+        uint256 amount;
+    }
 
     struct Task {
-        string name;
+        uint256 id;
+        address employer;
+        string taskDetailsIPFS;
+        uint256 budget;
         address payable selectedBidder;
-        uint256 bidAmount;
-        bool isCompleted;
+        TaskStatus status;
         bool exists;
     }
 
-    // Mapping from Task Name to Task details
-    mapping(string => Task) public tasks;
+    uint256 public taskCount;
+    mapping(uint256 => Task) public tasks;
+    mapping(uint256 => Bid[]) public taskBids;
 
-    event BidPlaced(string taskName, address indexed bidder, uint256 amount);
-    event WinnerSelected(string taskName, address indexed bidder, uint256 amount);
-    event PaymentReleased(string taskName, address indexed bidder, uint256 amount);
+    event TaskCreated(uint256 indexed taskId, address indexed employer, uint256 budget, string taskDetailsIPFS);
+    event BidPlaced(uint256 indexed taskId, address indexed bidder, uint256 amount);
+    event BidAccepted(uint256 indexed taskId, address indexed selectedBidder, uint256 amount);
+    event PaymentReleased(uint256 indexed taskId, address indexed intern, uint256 amount);
 
-    constructor() {
-        owner = msg.sender;
+    modifier onlyEmployer(uint256 _taskId) {
+        require(tasks[_taskId].employer == msg.sender, "Only task creator can perform this action");
+        _;
     }
 
-    // Interns call this function and attach ETH test funds to place a bid on a specific task
-    function placeBid(string memory _taskName) public payable {
-        require(msg.value > 0, "Bid must be greater than 0");
-        require(!tasks[_taskName].isCompleted, "Task already completed");
+    function createTask(string memory _taskDetailsIPFS) external payable {
+        require(msg.value > 0, "Budget must be greater than zero");
         
-        // For simplicity, updating or setting the highest/latest bid for the task
-        tasks[_taskName] = Task({
-            name: _taskName,
-            selectedBidder: payable(msg.sender),
-            bidAmount: msg.value,
-            isCompleted: false,
+        taskCount++;
+        tasks[taskCount] = Task({
+            id: taskCount,
+            employer: msg.sender,
+            taskDetailsIPFS: _taskDetailsIPFS,
+            budget: msg.value,
+            selectedBidder: payable(address(0)),
+            status: TaskStatus.Open,
             exists: true
         });
 
-        emit BidPlaced(_taskName, msg.sender, msg.value);
+        emit TaskCreated(taskCount, msg.sender, msg.value, _taskDetailsIPFS);
     }
 
-    // Only the contract deployer can release the locked funds to the intern once work is done
-    function releasePayment(string memory _taskName) public {
-        require(msg.sender == owner, "Only owner can release payment");
-        Task storage task = tasks[_taskName];
+    function placeBid(uint256 _taskId, uint256 _bidAmount) external {
+        Task storage task = tasks[_taskId];
         require(task.exists, "Task does not exist");
-        require(!task.isCompleted, "Payment already released");
-        require(task.bidAmount > 0, "No funds locked");
+        require(task.status == TaskStatus.Open, "Task is no longer open for bidding");
+        require(msg.sender != task.employer, "Employers cannot bid on their own task");
 
-        task.isCompleted = true;
-        task.selectedBidder.transfer(task.bidAmount);
+        taskBids[_taskId].push(Bid({
+            bidder: payable(msg.sender),
+            amount: _bidAmount
+        }));
 
-        emit PaymentReleased(_taskName, task.selectedBidder, task.bidAmount);
+        emit BidPlaced(_taskId, msg.sender, _bidAmount);
+    }
+
+    function acceptBid(uint256 _taskId, uint256 _bidIndex) external onlyEmployer(_taskId) {
+        Task storage task = tasks[_taskId];
+        require(task.status == TaskStatus.Open, "Task not open");
+        
+        Bid storage chosenBid = taskBids[_taskId][_bidIndex];
+        task.selectedBidder = chosenBid.bidder;
+        task.status = TaskStatus.Assigned;
+
+        emit BidAccepted(_taskId, chosenBid.bidder, chosenBid.amount);
+    }
+
+    function releasePayment(uint256 _taskId) external onlyEmployer(_taskId) {
+        Task storage task = tasks[_taskId];
+        require(task.status == TaskStatus.Assigned, "Task must be assigned first");
+        require(task.selectedBidder != address(0), "No intern assigned");
+
+        uint256 paymentAmount = task.budget;
+        task.status = TaskStatus.Completed;
+
+        (bool success, ) = task.selectedBidder.call{value: paymentAmount}("");
+        require(success, "ETH transfer failed");
+
+        emit PaymentReleased(_taskId, task.selectedBidder, paymentAmount);
+    }
+
+    function getTaskBids(uint256 _taskId) external view returns (Bid[] memory) {
+        return taskBids[_taskId];
     }
 }

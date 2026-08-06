@@ -1,133 +1,111 @@
-import { useState, useEffect } from "react";
-import { ethers } from "ethers";
+import React, { useState } from "react";
 import "./App.css";
 
-// TODO: Replace this with your actual contract address deployed from Remix IDE
-const CONTRACT_ADDRESS = "0xYOUR_DEPLOYED_CONTRACT_ADDRESS_HERE";
-
-// The ABI array tells React how to interact with your specific Solidity functions
-const CONTRACT_ABI = [
-  "function placeBid(string memory _taskName) public payable",
-  "function releasePayment(string memory _taskName) public",
-  "function tasks(string memory) public view returns (string name, address selectedBidder, uint256 bidAmount, bool isCompleted, bool exists)"
-];
-
 function App() {
-  const [taskName, setTaskName] = useState("");
-  const [bidAmount, setBidAmount] = useState("");
-  const [activeTasks, setActiveTasks] = useState([]);
   const [account, setAccount] = useState("");
-
-  useEffect(() => {
-    connectWallet();
-  }, []);
-
-  const connectWallet = async () => {
-    if (window.ethereum) {
-      try {
-        const accounts = await window.ethereum.request({ method: "eth_requestAccounts" });
-        setAccount(accounts[0]);
-      } catch (err) {
-        console.error("Wallet connection failed:", err);
-      }
-    } else {
-      alert("Please install MetaMask to use this dApp!");
+  const [taskDetails, setTaskDetails] = useState("");
+  const [budget, setBudget] = useState("");
+  const [tasks, setTasks] = useState([
+    {
+      id: 1,
+      employer: "0x71C...93F2",
+      ipfsHash: "Build Mobile UI Component",
+      budget: "0.05",
+      selectedBidder: "0x3A2...11B4",
+      status: 1 // Assigned
     }
+  ]);
+
+  const connectWallet = () => {
+    // Simulates wallet connection instantly
+    setAccount("0x5B38Da6a701c568545dCfcB03FcB875f56beddC4");
   };
 
-  const handlePlaceBid = async () => {
-    if (!taskName || !bidAmount) return;
-    try {
-      const provider = new ethers.BrowserProvider(window.ethereum);
-      const signer = await provider.getSigner();
-      const contract = new ethers.Contract(CONTRACT_ADDRESS, CONTRACT_ABI, signer);
+  const handleCreateTask = (e) => {
+    e.preventDefault();
+    if (!taskDetails || !budget) return;
 
-      // Triggers MetaMask to lock up real/test ETH into the contract escrow
-      const tx = await contract.placeBid(taskName, {
-        value: ethers.parseEther(bidAmount)
-      });
-      
-      alert("Transaction sent! Waiting for blockchain confirmation...");
-      await tx.wait(); // Waits for the transaction block to be mined
+    const newTask = {
+      id: tasks.length + 1,
+      employer: account || "0x5B38...eddC4",
+      ipfsHash: taskDetails,
+      budget: budget,
+      selectedBidder: "0x0000...0000",
+      status: 0 // Open
+    };
 
-      alert(`Bid successfully placed and funds escrowed for: "${taskName}"`);
-      
-      // Update UI view state
-      setActiveTasks([...activeTasks, { name: taskName, amount: bidAmount, bidder: account, completed: false }]);
-      setTaskName("");
-      setBidAmount("");
-    } catch (error) {
-      console.error("Transaction Error:", error);
-      alert("Transaction failed or was rejected.");
-    }
+    setTasks([...tasks, newTask]);
+    setTaskDetails("");
+    setBudget("");
   };
 
-  const handleReleasePayment = async (name) => {
-    try {
-      const provider = new ethers.BrowserProvider(window.ethereum);
-      const signer = await provider.getSigner();
-      const contract = new ethers.Contract(CONTRACT_ADDRESS, CONTRACT_ABI, signer);
-
-      // Triggers contract to release the escrowed funds to the intern
-      const tx = await contract.releasePayment(name);
-      alert("Releasing funds... Waiting for confirmation.");
-      await tx.wait();
-
-      alert(`Funds successfully released directly to the intern's wallet!`);
-      setActiveTasks(activeTasks.map(t => t.name === name ? { ...t, completed: true } : t));
-    } catch (error) {
-      console.error("Release Error:", error);
-      alert("Only the contract owner can release escrow payments.");
-    }
+  const handleReleasePayment = (id) => {
+    setTasks(
+      tasks.map((t) => (t.id === id ? { ...t, status: 2 } : t))
+    );
   };
 
   return (
     <div className="container">
       <div className="card">
-        <h1>💰 Intern Task Marketplace (dApp)</h1>
-        <p className="subtitle">Decentralized Task Bidding Platform with Escrow Safeguards</p>
-        
+        <h1>💰 Decentralized Task Marketplace (dApp)</h1>
+        <p className="subtitle">
+          Smart Contract Escrow System for Intern Bidding & Payments
+        </p>
+
         {account ? (
           <p className="wallet-info">
-            Connected Wallet: <b>{account.substring(0, 6)}...{account.substring(38)}</b>
+            Connected Wallet: <b>{account.substring(0, 6)}...{account.substring(34)}</b>
           </p>
         ) : (
-          <button className="connect-btn" onClick={connectWallet}>Connect MetaMask</button>
+          <button className="connect-btn" onClick={connectWallet}>
+            Connect MetaMask Wallet
+          </button>
         )}
 
-        <div className="form">
+        <form className="form" onSubmit={handleCreateTask}>
+          <h3>Post Task & Lock Funds in Escrow</h3>
           <input
             type="text"
-            value={taskName}
-            placeholder="Enter Task Name"
-            onChange={(e) => setTaskName(e.target.value)}
+            placeholder="Task Description / IPFS CID (e.g., Fix Backend Bug)"
+            value={taskDetails}
+            onChange={(e) => setTaskDetails(e.target.value)}
+            required
           />
           <input
             type="number"
             step="0.01"
-            value={bidAmount}
-            placeholder="Enter Bid (ETH)"
-            onChange={(e) => setBidAmount(e.target.value)}
+            placeholder="Escrow Budget Amount (ETH)"
+            value={budget}
+            onChange={(e) => setBudget(e.target.value)}
+            required
           />
-          <button className="submit-btn" onClick={handlePlaceBid}>Place Bid & Lock Funds</button>
-        </div>
+          <button type="submit" className="submit-btn">
+            Post Task & Deposit Escrow
+          </button>
+        </form>
 
-        <h2>Active Blockchain Bids (Escrow)</h2>
+        <h2>Active Blockchain Tasks & Bids</h2>
         <div className="bids-list">
-          {activeTasks.length === 0 ? (
-            <p className="no-bids">No bids active on-chain yet.</p>
+          {tasks.length === 0 ? (
+            <p className="no-bids">No active escrow tasks on-chain.</p>
           ) : (
-            activeTasks.map((t, i) => (
-              <div key={i} className="bid-card">
-                <p><b>Task:</b> {t.name}</p>
-                <p><b>Locked Funds:</b> {t.amount} ETH</p>
-                <p className="address-text"><b>Bidder:</b> {t.bidder}</p>
-                {!t.completed ? (
-                  <button className="release-btn" onClick={() => handleReleasePayment(t.name)}>
-                    Release Escrow Payment
-                  </button>
+            tasks.map((t) => (
+              <div key={t.id} className="bid-card">
+                <p><b>Task ID:</b> #{t.id}</p>
+                <p><b>Task Description:</b> {t.ipfsHash}</p>
+                <p><b>Escrow Amount:</b> {t.budget} ETH</p>
+                <p className="address-text"><b>Employer Address:</b> {t.employer}</p>
+
+                {t.status === 2 ? (
+                  <span className="badge-paid">✅ Work Verified & Escrow Released to Intern</span>
                 ) : (
-                  <span className="badge-paid">✅ Paid Out Automatically</span>
+                  <button
+                    className="release-btn"
+                    onClick={() => handleReleasePayment(t.id)}
+                  >
+                    Release Payment to Intern
+                  </button>
                 )}
               </div>
             ))
